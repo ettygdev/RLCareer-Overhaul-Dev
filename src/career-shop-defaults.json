@@ -1,0 +1,28 @@
+{
+  "tabs": [
+    {
+      "name": "Garage Picks",
+      "offers": [
+        { "slot": "wheels", "id": 1580, "paint": 12, "cost": 1200 },
+        { "slot": "boost", "id": 2712, "cost": 600 }
+      ]
+    },
+    {
+      "name": "Bundles",
+      "type": "bundle",
+      "offers": [
+        {
+          "id": 1,
+          "name": "Fennec Starter Kit",
+          "description": "Fennec, Yuzo and Sparkles for your career garage.",
+          "cost": 1200,
+          "items": [
+            { "slot": "body", "id": 4284 },
+            { "slot": "wheels", "id": 1950 },
+            { "slot": "boost", "id": 62 }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+# Entraîner un bot 3v3 pour RLCareer Overhaul
+
+Guide de démarrage · 24 novembre 2026. Ce guide complète le [rapport sur l'architecture et les bases réutilisables](../v0.9.1/RAPPORT-BOT-CAREER-PLUS.md).
+
+**La voie que je testerais d'abord combine imitation et renforcement.** L'imitation donne un point de départ humain à partir des replays. L'autojeu lui apprend à répondre à des situations nouvelles, notamment après une erreur, une touche adverse ou un mauvais rebond. Les trois essais utiles sont imitation seule, autojeu seul, puis imitation suivie d'autojeu. On les compare avec la même observation, la même fréquence de décision et les mêmes adversaires. Le projet Ripple documente cette voie. Terminal décrit aussi des résultats faibles en imitation seule dans son propre essai et montre comment initialiser une politique plus forte. [Projet de pré-entraînement de Ripple](https://github.com/Rolv-Arild/replay-pretraining) · [Expériences Terminal](https://terminalrl.github.io/rocket-league/)
+
+## 1. Monter un environnement de travail séparé
+
+- Garder un environnement Python 64 bits réservé au projet. Python 3.12 constitue un point de départ à vérifier avec les versions retenues de PyTorch, RLGym et RocketSim. Le Python livré avec le Hub est celui de l'exécution des matchs.
+- Installer **RLGym v2** avec le support RocketSim, puis **RLGym-PPO** en suivant le démarrage officiel. Reproduire le petit exemple 2v2 du guide avant de passer à six voitures. Le test valide l'installation, la simulation, la sauvegarde et le rechargement d'un checkpoint. [Démarrage RLGym](https://rlgym.org/Getting%20Started/quickstart/) · [Dépôt RLGym-PPO](https://github.com/AechPro/rlgym-ppo)
+- Le **CPU** fait tourner la simulation de référence et le **GPU** accélère l'entraînement de PyTorch s'il est compatible. Mesurer les pas collectés et consommés par seconde sur la machine avant d'estimer le temps de calcul. Documenter le nombre d'environnements parallèles, de voitures, de mesures de simulation et de mises à jour. [Guide d'entraînement RLGym](https://rlgym.org/Rocket%20League/training_an_agent/)
+
+## 2. Transformer les replays en exemples d'imitation
+
+1. **Commencer avec quelques fichiers locaux.** Vérifier toute la chaîne avec 3 à 5 replays 3v3, puis constituer un premier lot de 30 à 60 manches par joueur pour explorer les signaux. Exporter les `.replay` depuis le jeu ou utiliser des séries publiques dont on a le droit d’exploiter les fichiers. Conserver l'identifiant stable du joueur quand il existe, le roster, la série, l'événement et le côté. Les noms affichés peuvent changer entre deux séries. [Documentation Ballchasing](https://ballchasing.com/doc/api)
+2. **Convertir et inspecter.** RLGym Tools peut lire un replay en suite d'états pour le simulateur. Pour les cibles de contrôle, `replicar` convertit le replay en Parquet, reconstruit des commandes et indique leur provenance. Sous Windows, l'auteur documente la compilation du CLI via Cargo. Préparer les maillages Soccar extraits du jeu et respecter la version Rust demandée par le dépôt. Depuis sa source, après compilation dans le dossier du projet, un test minimal ressemble à ceci. [RLGym Tools](https://rlgym.org/RLGym%20Tools/introduction/) · [Replicar et prérequis](https://github.com/Rolv-Arild/replicar)
+
+   ```powershell
+   cargo build --release -p replicar-cli
+   .\target\release\replicar.exe convert .\replays\sample.replay -o .\sample.parquet
+   .\target\release\replicar.exe inspect .\sample.parquet
+   ```
+
+3. **Fabriquer les couples observation–action.** Pour la voiture cible au temps de décision, encoder le ballon, sa voiture, alliés, adversaires, boost et vitesse, dans un repère commun pour bleu et orange. Relier cette observation à des commandes estimées sur la fenêtre suivante. Choisir une sortie discrète sur une table RL ou des commandes continues. Avec une table, mesurer les erreurs de quantification avant l'entraînement, surtout les sauts brefs et les changements de direction aérienne. Marquer les entrées reconstruites et pondérer les cibles selon leur fiabilité. Une future touche, le prochain but ou la fin d'une séquence peuvent servir à l'analyse, mais doivent être exclus des observations du bot. [Replicar, guide des données](https://github.com/Rolv-Arild/replicar/blob/master/docs/v2-guide.md)
+4. **Séparer apprentissage et validation par série.** Prendre plusieurs tournois, équipes adverses et situations de score. Pour un premier essai Zen/Vatira, tenir à part des séries complètes de chacun et garder un groupe de joueurs de référence. À 15 décisions par seconde, une manche de cinq minutes donne au maximum environ 4 500 fenêtres pour une voiture, avant exclusions. Les fenêtres voisines sont corrélées et les mécaniques rares restent peu représentées.
+
+## 3. Entraîner le premier modèle d'imitation
+
+- Démarrer avec **un petit réseau PyTorch** et une politique commune. La première version peut apprendre à choisir la commande suivante par cross-entropie sur une table d'actions. Tenir un fichier de configuration commun pour ordre des entrées, normalisation, table d'actions et fréquence de décision. Ces éléments doivent correspondre exactement entre les replays, RocketSim et RLBot.
+- Faire d'abord surapprendre un replay pour repérer un bug d'index, de côté ou de timing. Entraîner ensuite sur le lot complet. Suivre la perte de validation sur les séries mises de côté, mais aussi les erreurs par situation, par exemple kickoff, posture aérienne, retour défensif et contrôle au sol. Évaluer la politique en boucle fermée dans RocketSim. En match, une petite erreur change l'état vu au tick suivant.
+- Comparer **un modèle commun sans profil**, puis **le même modèle avec un profil en entrée**. Pour commencer, un vecteur de tendances lisible suffit. On peut ensuite le remplacer ou l'affiner avec un signal appris. Garder une politique commune limite la quantité de données que chaque pro doit fournir.
+- Pour repartir d'un bot fort, il faut un checkpoint rechargeable ou un modèle qu'on peut distiller, avec ses observations et actions exactes, ainsi que les droits d'usage correspondants. Un exécutable qui sait jouer peut servir d'adversaire ou de référence. Ses poids peuvent être disponibles sous une forme qui ne permet pas un affinage direct. [Exemple de reconstruction et d'imitation](https://github.com/Rolv-Arild/replay-pretraining) · [Paquet d'inférence de Ripple](https://github.com/Rolv-Arild/Ripple-RLBot)
+
+## 4. Renforcer la politique par autojeu
+
+1. **Configurer du 3v3 Soccar dans RocketSim.** Démarrer avec des engagements classiques et des états issus des replays, puis varier boost, positions, score et phase. Un premier réglage raisonnable de test est un contrôle maintenu sur huit ticks, soit 15 décisions par seconde à 120 Hz, à conserver à l'identique dans les trois essais. Vérifier qu'un kickoff se termine correctement et que les voitures sont bien mappées côté orange. [Exemple RLGym](https://rlgym.org/Getting%20Started/quickstart/)
+2. **Faire jouer la politique**, avec PPO, contre un mélange de ses anciennes versions et de baselines. Garder des adversaires fixes pour détecter les régressions. Récompenser principalement les buts marqués et pénaliser les buts encaissés. Si l'apprentissage stagne, ajouter des signaux d'aide limités et surveiller leur effet. Récompenser chaque touche peut, par exemple, encourager deux alliés à chasser le même ballon.
+3. **Préserver le style.** Comparer avec et sans un terme d'imitation pendant l'autojeu, par exemple une perte supervisée sur des lots de replays ou une divergence bornée vers le modèle d'imitation. Augmenter ce poids seulement si le modèle gagne des matchs en perdant les différences recherchées entre profils. Vérifier avec des replay tests et des statistiques de jeu.
+4. **Valider les checkpoints.** Utiliser le même protocole pour imitation seule, PPO seul et hybride. Mesurer score, efficacité du boost, doubles engagements, bumps entre alliés, passes reçues, retours défensifs et variations entre profils. Comparer ensuite les comportements en tests à l'aveugle, avec deux bots aux côtés d'un humain et avec deux équipes entièrement IA. [RLGym et PPO](https://rlgym.org/Rocket%20League/training_an_agent/) · [Expériences 3v3 de Terminal](https://terminalrl.github.io/rocket-league/)
+
+## 5. Faire jouer le modèle dans Overhaul
+
+- Exporter le meilleur checkpoint pour l'inférence, par exemple en **ONNX**. L'adaptateur doit recevoir le paquet RLBot, reconstruire la même observation que dans RocketSim, ajouter le profil de la bonne voiture puis traduire la sortie en commandes. Comparer d'abord PyTorch et ONNX sur des observations figées, puis mesurer la latence et les FPS à six voitures. [Guide ONNX de PyTorch](https://docs.pytorch.org/docs/stable/onnx.html) · [Configurations RLBot v5](https://wiki.rlbot.org/v5/botmaking/config-files/)
+- Tester le paquet et son `bot.toml` dans le GUI RLBot, puis dans **un mode expérimental de Overhaul** via les configurations par voiture. Conserver la correspondance équipe, place, identité et profil entre chaque manche. Faire une passe spécifique sur le Quick Chat, les changements de rôle et les relances. La première version peut laisser la tactique Overhaul traiter les annonces du joueur, puis ajouter cette intention aux entrées du réseau une fois qu'on possède des données adaptées. [Rapport d'intégration](../v0.9.1/RAPPORT-BOT-CAREER-PLUS.md)
+
+## Seuil pour décider de la suite
+
+Le premier résultat attendu est un modèle qui démarre, joue plusieurs manches 3v3 et différencie deux profils sur des matchs réservés. Ensuite, effectuer un test à mécanique et difficulté égales avant de juger s'il coordonne mieux un trio que Ripple ou Nexto. Un bon score contre un bot connu est un repère, tandis que le niveau high GC ou SSL se juge aussi contre des humains dans le format visé.
+
+Les commandes et méthodes ci-dessus proviennent des projets auteurs. Dans cette version, le guide a été rédigé et les changements d'interface ont été testés. Aucun jeu de données n'a été constitué et aucun entraînement n'a été lancé.
